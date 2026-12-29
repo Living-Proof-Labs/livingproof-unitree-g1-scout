@@ -1,0 +1,51 @@
+{
+  "$comment": "Derived from the Apache-2.0 Living Proof Labs Unitree G1 v5.3.1 profile. Only provider identity and available configuration change; all physical attributes are those of that model.",
+  "format": "livingproof-robot-profile/0.1",
+  "id": "unitree-g1-scout",
+  "manufacturer": "Unitree Robotics",
+  "model": "G1 (29 degrees of freedom, rev 1.0, no hands)",
+  "class": "humanoid",
+  "model_source": {
+    "repo": "https://github.com/google-deepmind/mujoco_playground",
+    "path": "mujoco_playground/_src/locomotion/g1/xmls/g1_mjx_feetonly.xml",
+    "commit": "12ad7f3842791ced39f27e5ac96d066bbe361653",
+    "sha256": "fae73d06ae6957ab38e59c67cac5b3665db6de27cd741602dd93951e3f82b72c",
+    "license": "Apache-2.0 (MJCF); meshes BSD-3-Clause (Unitree Robotics, via mujoco_menagerie)"
+  },
+  "dimensions": {
+    "width": {
+      "value": 0.52,
+      "unit": "m",
+      "source": "measured",
+      "ref": "task profile:measure (mesh vertices, widest of the knees_bent and home keyframes)"
+    },
+    "length": {
+      "value": 0.29,
+      "unit": "m",
+      "source": "measured",
+      "ref": "task profile:measure (mesh vertices, longest of the knees_bent and home keyframes)"
+    },
+    "height": {
+      "value": 1.32,
+      "unit": "m",
+      "source": "published",
+      "ref": "Unitree G1 specification sheet (1320 mm standing)"
+    },
+    "mass": {
+      "value": 33.34,
+      "unit": "kg",
+      "source": "measured",
+      "ref": "task profile:measure (sum of MJCF body masses)"
+    }
+  },
+  "configurations": [
+    {
+      "name": "playground",
+      "path": "configurations/playground.json"
+    }
+  ],
+  "default_configuration": "playground",
+  "simulators": [
+    "mujoco"
+  ]
+}

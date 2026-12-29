@@ -1,0 +1,53 @@
+{
+  "$comment": "Derived from the Apache-2.0 Living Proof Labs Unitree G1 v5.3.1 Playground profile. Scout replaces only high-level velocity selection; published gait, actuation, limits and locomotion measurements are unchanged.",
+  "format": "livingproof-configuration-profile/0.1",
+  "robot": "unitree-g1-scout",
+  "name": "playground",
+  "version": "0.1.0",
+  "summary": "Scout range-only steering feeding the unchanged Google DeepMind MuJoCo Playground G1 joystick gait policy (g1_policy.onnx).",
+  "controller": {
+    "publisher": "Google DeepMind",
+    "artifact": {
+      "repo": "https://github.com/google-deepmind/mujoco_playground",
+      "path": "mujoco_playground/experimental/sim2sim/onnx/g1_policy.onnx",
+      "commit": "12ad7f3842791ced39f27e5ac96d066bbe361653",
+      "sha256": "db2eb258494c1297c43d2b9ffa94cdbde97654c2a44cbab0b40fd4b990752a5b",
+      "license": "Apache-2.0"
+    },
+    "format": "onnx",
+    "interface": [
+      "velocity_command"
+    ],
+    "rate_hz": 50
+  },
+  "locomotion": {
+    "max_speed": {
+      "value": 1,
+      "unit": "m/s",
+      "source": "published",
+      "ref": "Playground G1 joystick command range vx [-1, 1]"
+    },
+    "nominal_base_height": {
+      "value": 0.73,
+      "unit": "m",
+      "source": "measured",
+      "ref": "measured with task profile:stand in livingproof-unitree-g1 v1.0.4"
+    },
+    "fall_base_height": {
+      "value": 0.5,
+      "unit": "m",
+      "source": "chosen",
+      "reason": "About two-thirds of the standing pelvis height; the same rule for both configurations."
+    }
+  },
+  "settings": {
+    "high_level_navigation": "lpl_g1_scout.scout:Scout",
+    "gait_and_actuation": {
+      "distribution": "livingproof-unitree-g1==5.3.1",
+      "profile": "configurations/playground.json",
+      "sha256": "1fef76d2e5b6eb0ab7627d1f93333e8ca2ec01249a5b1d1f68876186f0657e89",
+      "url": "https://github.com/Living-Proof-Labs/livingproof-unitree-g1/blob/v5.3.1/configurations/playground.json"
+    }
+  },
+  "known_issues": "Steps continuously, so it drifts slowly under a zero command."
+}
