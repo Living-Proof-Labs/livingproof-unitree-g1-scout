@@ -35,4 +35,4 @@ A saved review becomes a new stacked revision of that run. When **Receive a huma
 
 The [release workflow](.github/workflows/release.yml) uses Living Proof’s Release Action and Conventional Commits to publish GitHub releases from protected `main`. Protect `main` in your new repo to enable releases. Set the `RELEASES_ENABLED` repository variable to `false` to skip publishing. No custom secret is needed.
 
-Dependency pins are updated manually after release qualification. Renovate is disabled in this template.
+Dependency updates are proposed by Renovate using the organization’s consumer batching preset. The runtime, robot, world, and scenario used by a published run remain pinned in its provenance; dependency updates do not alter historical reports.
