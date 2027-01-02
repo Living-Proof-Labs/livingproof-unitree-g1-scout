@@ -69,7 +69,7 @@ class CodexSession:
         self.env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "CODEX_HOME": str(self.home), "LANG": "C.UTF-8", **creds}
         self.total_tokens = 0
 
-    def decide(self, observation):
+    def decide(self, observation, *, timeout=40):
         args = ["codex", "exec", "--ignore-user-config", "--skip-git-repo-check", "--disable", "shell_tool", "--disable", "unified_exec", "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "--model", self.model, "--json", "--output-schema", str(self.schema)]
         if self.thread:
             args += ["resume", self.thread, "-"]
@@ -77,7 +77,7 @@ class CodexSession:
         else:
             args += ["-"]
             prompt = MISSION + "\nObservation:\n" + json.dumps(observation, allow_nan=False)
-        result = self.run(args, input=prompt, cwd=self.work, env=self.env, text=True, capture_output=True, timeout=40, check=False)
+        result = self.run(args, input=prompt, cwd=self.work, env=self.env, text=True, capture_output=True, timeout=timeout, check=False)
         if result.returncode != 0:
             raise RuntimeError("Codex invocation failed (raw logs withheld to protect credentials)")
         thread, decision, usage = parse_events(result.stdout)
@@ -93,7 +93,13 @@ class CodexSession:
 
 def operate(exchange, session, *, max_decisions=30, max_tokens=100000, max_wall=600, done=None):
     root = Path(exchange)
-    start = time.monotonic()
+    deadline = time.monotonic() + max_wall
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0 or (root / "abort").exists():
+            raise TimeoutError("operator wall budget or abort reached")
+        return left
+
     if done is None:
         done = root / "done"
     log = root.parent / "agent-usage.jsonl"
@@ -104,21 +110,26 @@ def operate(exchange, session, *, max_decisions=30, max_tokens=100000, max_wall=
         while not path.is_file():
             if Path(done).exists():
                 return
-            if time.monotonic()-start >= max_wall or (root / "abort").exists():
-                raise TimeoutError("operator wall budget or abort reached")
+            remaining()
             time.sleep(0.05)
         obs = json.loads(path.read_text(encoding="utf-8"))
         if obs.get("sequence") != seq:
             raise ValueError("invalid observation sequence")
-        result, receipt = session.decide(obs)
+        if Path(done).exists():
+            return
+        result, receipt = session.decide(obs, timeout=min(40, remaining()))
         with log.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"sequence": seq, **receipt}, allow_nan=False) + "\n")
-        if session.total_tokens > max_tokens or time.monotonic()-start >= max_wall:
+        remaining()
+        if Path(done).exists():
+            return
+        if session.total_tokens > max_tokens:
             raise RuntimeError("operator budget reached before applying command")
         atomic_json(root / f"cmd-{seq:03d}.json", result)
     # Wait for the verifier to finish the last bounded command. Never synthesize more motion.
     while not Path(done).exists():
-        if (root / f"obs-{max_decisions+1:03d}.json").exists() or time.monotonic()-start >= max_wall:
+        remaining()
+        if (root / f"obs-{max_decisions+1:03d}.json").exists():
             raise RuntimeError("operator decision budget reached")
         time.sleep(0.05)
 

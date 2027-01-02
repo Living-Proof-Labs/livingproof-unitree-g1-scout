@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from lpl_g1_scout_live.bridge import Exchange, validate_decision, atomic_json
-from tools.codex_operator import CodexSession, parse_events
+from tools.codex_operator import CodexSession, parse_events, operate
 
 DECISION = {"sequence":1,"velocity_command":[0.25,0,0.5],"ticks":3,"note":"test fixture only"}
 THREAD = "11111111-1111-4111-8111-111111111111"
@@ -36,6 +36,15 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(len(received),1);self.assertNotIn("base_pose",received[0]);self.assertNotIn("contacts",received[0]);self.assertEqual(received[0]["ranges"]["range_front"],[2.0])
             self.assertEqual(len((p/'decisions.jsonl').read_text().splitlines()),1)
 
+    def test_abort_interrupts_held_command(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            bridge = Exchange(p, sleep=lambda _: atomic_json(p/'cmd-001.json', DECISION))
+            self.assertEqual(bridge.requested_velocity(0, 0.02, {}), (0.25, 0, 0.5))
+            (p/'abort').touch()
+            with self.assertRaises(TimeoutError):
+                bridge.requested_velocity(1, 0.02, {})
+
     def test_stale_exchange_and_timeout(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d); (p/'cmd-001.json').touch()
@@ -54,6 +63,36 @@ class OperatorTests(unittest.TestCase):
             a,b=runner.call_args_list
             self.assertNotIn("GITHUB_TOKEN",a.kwargs["env"])
             self.assertIn("shell_tool",a.args[0]);self.assertIn("read-only",' '.join(a.args[0]));self.assertIn("resume",b.args[0]);self.assertIn(THREAD,b.args[0]);self.assertEqual(s.total_tokens,30)
+    def test_preexisting_observation_does_not_bypass_limits(self):
+        for abort, wall in [(True, 100), (False, 0)]:
+            with tempfile.TemporaryDirectory() as d:
+                p = pathlib.Path(d)/'exchange'
+                p.mkdir()
+                atomic_json(p/'obs-001.json', {'sequence': 1})
+                if abort:
+                    (p/'abort').touch()
+                s = Mock(total_tokens=0)
+                with self.assertRaises(TimeoutError):
+                    operate(p, s, max_wall=wall)
+                s.decide.assert_not_called()
+                self.assertFalse((p/'cmd-001.json').exists())
+
+    def test_cancel_during_decision_prevents_publication(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)/'exchange'
+            p.mkdir()
+            atomic_json(p/'obs-001.json', {'sequence': 1})
+            def cancel(obs, *, timeout):
+                self.assertGreater(timeout, 0)
+                self.assertLessEqual(timeout, 2)
+                (p/'abort').touch()
+                return DECISION, {'usage': {}}
+            s = Mock(total_tokens=0)
+            s.decide.side_effect = cancel
+            with self.assertRaises(TimeoutError):
+                operate(p, s, max_wall=2)
+            self.assertFalse((p/'cmd-001.json').exists())
+
     def test_tool_attempt_rejected(self):
         bad=json.dumps({"type":"item.completed","item":{"type":"command_execution"}})
         with self.assertRaises(RuntimeError):parse_events(event_stream(DECISION)+"\n"+bad)

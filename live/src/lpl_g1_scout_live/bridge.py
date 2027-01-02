@@ -43,6 +43,8 @@ class Exchange:
         self.velocity = None
 
     def requested_velocity(self, tick, dt, sensors):
+        if (self.root / "abort").is_file():
+            raise TimeoutError("live operator aborted")
         if tick < self.until:
             return self.velocity
         self.sequence += 1
