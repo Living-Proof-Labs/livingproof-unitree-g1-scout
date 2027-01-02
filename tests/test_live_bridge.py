@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+import json
+import pathlib
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from lpl_g1_scout_live.bridge import Exchange, validate_decision, atomic_json
+from tools.codex_operator import CodexSession, parse_events
+
+DECISION = {"sequence":1,"velocity_command":[0.25,0,0.5],"ticks":3,"note":"test fixture only"}
+THREAD = "11111111-1111-4111-8111-111111111111"
+
+def event_stream(decision, thread=THREAD):
+    return "\n".join(json.dumps(x) for x in [
+        {"type":"thread.started","thread_id":thread},
+        {"type":"item.completed","item":{"type":"agent_message","text":json.dumps(decision)}},
+        {"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}])
+
+class BridgeTests(unittest.TestCase):
+    def test_exact_bounded_commands(self):
+        self.assertEqual(validate_decision(DECISION,1),((0.25,0,0.5),3))
+        for patch in [{"sequence":True},{"sequence":2},{"ticks":51},{"ticks":0},{"velocity_command":[1,0,0]},{"velocity_command":[0.1,0.1,0]},{"velocity_command":[0.1,0,float('nan')]},{"shell":"ls"}]:
+            with self.assertRaises(ValueError): validate_decision(DECISION | patch,1)
+
+    def test_exchange_holds_only_operator_selected_ticks(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d); received=[]
+            def sleep(_):
+                obs=json.loads((p/'obs-001.json').read_text()); received.append(obs)
+                atomic_json(p/'cmd-001.json',DECISION)
+            bridge=Exchange(p,sleep=sleep)
+            sensors={"sensors":{"range_front":[2.0]},"base_pose":{"position":[1,2,3]},"contacts":["private-groundtruth"]}
+            for tick in range(3):self.assertEqual(bridge.requested_velocity(tick,0.02,sensors),(0.25,0,0.5))
+            self.assertEqual(len(received),1);self.assertNotIn("base_pose",received[0]);self.assertNotIn("contacts",received[0]);self.assertEqual(received[0]["ranges"]["range_front"],[2.0])
+            self.assertEqual(len((p/'decisions.jsonl').read_text().splitlines()),1)
+
+    def test_stale_exchange_and_timeout(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d); (p/'cmd-001.json').touch()
+            with self.assertRaises(ValueError):Exchange(p)
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d); bridge=Exchange(p,timeout=0)
+            with self.assertRaises(TimeoutError):bridge.requested_velocity(0,0.02,{})
+
+class OperatorTests(unittest.TestCase):
+    def test_isolated_and_resumes_with_only_fresh_observation(self):
+        runner=Mock(side_effect=[SimpleNamespace(returncode=0,stdout=event_stream(DECISION)),SimpleNamespace(returncode=0,stdout=event_stream(DECISION|{"sequence":2}))])
+        with tempfile.TemporaryDirectory() as d:
+            s=CodexSession(d,model="test-fixture",credential_env={"CODEX_ACCESS_TOKEN":"fake-fixture-not-a-real-token"},run=runner)
+            s.decide({"sequence":1,"ranges":{"range_front":[2.0]}})
+            s.decide({"sequence":2,"ranges":{"range_front":[1.5]}})
+            a,b=runner.call_args_list
+            self.assertNotIn("GITHUB_TOKEN",a.kwargs["env"])
+            self.assertIn("shell_tool",a.args[0]);self.assertIn("read-only",' '.join(a.args[0]));self.assertIn("resume",b.args[0]);self.assertIn(THREAD,b.args[0]);self.assertEqual(s.total_tokens,30)
+    def test_tool_attempt_rejected(self):
+        bad=json.dumps({"type":"item.completed","item":{"type":"command_execution"}})
+        with self.assertRaises(RuntimeError):parse_events(event_stream(DECISION)+"\n"+bad)
+    def test_missing_receipt_rejected(self):
+        with self.assertRaises(RuntimeError):parse_events('{"type":"thread.started","thread_id":"'+THREAD+'"}')
+
+if __name__ == "__main__":unittest.main()

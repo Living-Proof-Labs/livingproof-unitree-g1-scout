@@ -1,0 +1,8 @@
+Unitree G1 Scout example
+Copyright Living Proof Labs
+
+The wheel's robot and Playground configuration profiles are derived from the
+Apache-2.0 livingproof-unitree-g1 v5.3.1 release, copyright Living Proof Labs.
+The Scout distribution does not redistribute the model, meshes, or ONNX file.
+The referenced Google DeepMind MJCF and policy are Apache-2.0; the Unitree
+Robotics model meshes referred to by the G1 release are BSD-3-Clause.

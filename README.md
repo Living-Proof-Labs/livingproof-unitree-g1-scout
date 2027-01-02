@@ -1,5 +1,13 @@
 # Unitree G1 Scout
 
+Scout’s direction is live embodied-agent navigation. The published deterministic range-only experiment below remains the historical comparison baseline, not the future Scout controller.
+
+## Live agent experiment
+
+`live/` is the separate simulation-only adapter, with no steering policy. The host-side operator in `tools/codex_operator.py` uses a stateless command schema and a retained Codex session; the robot advances only after a bounded command arrives. Test the bridge and operator using synthetic fixtures without credentials: `PYTHONPATH=src:live/src python -m unittest discover -s tests -v`. The live hallway and corner configurations are deliberately not used to publish a new report until the reviewed CI exchange and scoped authentication are connected ([#7](https://github.com/Living-Proof-Labs/livingproof-unitree-g1-scout/issues/7), [verify-action #77](https://github.com/Living-Proof-Labs/verify-action/issues/77)). No model invocation occurs on push or PR.
+
+## Historical baseline
+
 A simulation-only customer example built from Living Proof’s verification report template. Scout selects velocity commands from the five local G1 range rays. The stock Playground ONNX gait still handles balance and joint targets; the independent Run Integrity and Scenario evaluators grade the recording.
 
 ## Get your first report

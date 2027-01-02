@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+permissions:
+  contents: read
+jobs:
+  repository-verification-gate:
+    name: Repository verification gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+      - name: Verify credential-free controller contracts
+        run: PYTHONPATH=src:live/src python -m unittest discover -s tests -v
+      - name: Build baseline and live adapter wheels
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python -m pip wheel --no-deps --wheel-dir dist ./live
+          test "$(find dist -name '*.whl' | wc -l)" -eq 2
