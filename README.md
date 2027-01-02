@@ -1,5 +1,17 @@
 # Unitree G1 Scout
 
+Scout’s direction is live embodied-agent navigation. The published deterministic range-only experiment below remains the historical comparison baseline, not the future Scout controller.
+
+## Live agent experiment
+
+`live/` is the separate simulation-only adapter, with no steering policy. The host-side operator in `tools/codex_operator.py` uses a stateless command schema and a retained Codex session; the robot advances only after a bounded command arrives. Test the bridge and operator using synthetic fixtures without credentials: `PYTHONPATH=src:live/src python -m unittest discover -s tests -v`. The live hallway and corner configurations are deliberately not used to publish a new report until the reviewed CI exchange and scoped authentication are connected ([#7](https://github.com/Living-Proof-Labs/livingproof-unitree-g1-scout/issues/7), [verify-action #77](https://github.com/Living-Proof-Labs/verify-action/issues/77)). No model invocation occurs on push or PR.
+
+The operator requires an explicit authentication mode: `workspace-wif` (managed workspace beta, paired `OPENAI_FEDERATION_RULE_ID` and private absolute `OPENAI_IDENTITY_TOKEN_FILE`), `workspace-token` (scoped `CODEX_ACCESS_TOKEN`), or `api-key` (dedicated `CODEX_API_KEY`, separate API Platform billing). Mixed or incomplete modes fail without fallback. Neither entitlement nor a real authenticated call is verified here. Keep identity material on the host, outside the checkout, operator session, exchange directory, and all report artifacts. A host-side token issuer must keep the identity file current and issue a fresh assertion when the federation rule prevents replay; no issuer or rule is provisioned by this draft. See [OpenAI workload identity](https://developers.openai.com/api/docs/guides/workload-identity-federation#use-workload-identity-with-codex).
+
+The local decision/time limits and completed-turn token threshold bound command application, not the provider bill. One in-flight turn can exceed the token threshold; its usage is logged but its motion is withheld, and an interrupted request may have no usage receipt. Actual billing and provider-side limits must be checked separately before the first authorized straight hallway CI trial.
+
+## Historical baseline
+
 A simulation-only customer example built from Living Proof’s verification report template. Scout selects velocity commands from the five local G1 range rays. The stock Playground ONNX gait still handles balance and joint targets; the independent Run Integrity and Scenario evaluators grade the recording.
 
 ## Get your first report
