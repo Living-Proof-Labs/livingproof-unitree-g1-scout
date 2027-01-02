@@ -57,12 +57,55 @@ class OperatorTests(unittest.TestCase):
     def test_isolated_and_resumes_with_only_fresh_observation(self):
         runner=Mock(side_effect=[SimpleNamespace(returncode=0,stdout=event_stream(DECISION)),SimpleNamespace(returncode=0,stdout=event_stream(DECISION|{"sequence":2}))])
         with tempfile.TemporaryDirectory() as d:
-            s=CodexSession(d,model="test-fixture",credential_env={"CODEX_ACCESS_TOKEN":"fake-fixture-not-a-real-token"},run=runner)
+            s=CodexSession(d,model="test-fixture",auth_mode="workspace-token",credential_env={"CODEX_ACCESS_TOKEN":"fake-fixture-not-a-real-token"},run=runner)
             s.decide({"sequence":1,"ranges":{"range_front":[2.0]}})
             s.decide({"sequence":2,"ranges":{"range_front":[1.5]}})
             a,b=runner.call_args_list
             self.assertNotIn("GITHUB_TOKEN",a.kwargs["env"])
             self.assertIn("shell_tool",a.args[0]);self.assertIn("read-only",' '.join(a.args[0]));self.assertIn("resume",b.args[0]);self.assertIn(THREAD,b.args[0]);self.assertEqual(s.total_tokens,30)
+    def test_workspace_federation_requires_exact_isolated_pair(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            token_dir = root/'private'
+            token_dir.mkdir(mode=0o700)
+            token = token_dir/'identity-token'
+            token.write_text('synthetic fixture, not a credential')
+            token.chmod(0o600)
+            pair = {"OPENAI_FEDERATION_RULE_ID": "idpm_fixture", "OPENAI_IDENTITY_TOKEN_FILE": str(token)}
+            runner = Mock(return_value=SimpleNamespace(returncode=0,stdout=event_stream(DECISION)))
+            s = CodexSession(root/'session', model='test-fixture', auth_mode='workspace-wif', credential_env=pair, run=runner)
+            s.decide({'sequence':1})
+            forwarded = runner.call_args.kwargs['env']
+            self.assertEqual({k:forwarded[k] for k in pair}, pair)
+            self.assertNotIn('CODEX_API_KEY', forwarded)
+            self.assertNotIn('GITHUB_TOKEN', forwarded)
+            rejected = [({}, 'workspace-wif'), ({"OPENAI_FEDERATION_RULE_ID": "idpm_fixture"}, 'workspace-wif'),
+                        (pair | {"CODEX_API_KEY": "fake"}, 'workspace-wif'), (pair, 'api-key'),
+                        (pair | {"OPENAI_IDENTITY_TOKEN_FILE":"relative"}, 'workspace-wif')]
+            for i, (creds, mode) in enumerate(rejected):
+                with self.assertRaises(ValueError):
+                    CodexSession(root/f'rejected-{i}', model='test-fixture', auth_mode=mode, credential_env=creds, run=runner)
+            token.chmod(0o644)
+            with self.assertRaises(ValueError):
+                CodexSession(root/'insecure', model='test-fixture', auth_mode='workspace-wif', credential_env=pair, run=runner)
+            self.assertEqual(runner.call_count, 1)
+
+    def test_post_response_token_overshoot_is_logged_but_not_applied(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)/'exchange'
+            p.mkdir()
+            atomic_json(p/'obs-001.json', {'sequence': 1})
+            s = Mock(total_tokens=99999)
+            def overshoot(obs, *, timeout):
+                s.total_tokens += 15
+                return DECISION, {'usage': {'input_tokens':10, 'output_tokens':5}, 'cumulative_tokens':s.total_tokens}
+            s.decide.side_effect = overshoot
+            with self.assertRaises(RuntimeError):
+                operate(p, s, max_tokens=100000)
+            self.assertEqual(s.decide.call_count, 1)
+            self.assertFalse((p/'cmd-001.json').exists())
+            self.assertEqual(json.loads((p.parent/'agent-usage.jsonl').read_text())['cumulative_tokens'],100014)
+
     def test_preexisting_observation_does_not_bypass_limits(self):
         for abort, wall in [(True, 100), (False, 0)]:
             with tempfile.TemporaryDirectory() as d:

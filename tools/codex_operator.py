@@ -51,8 +51,32 @@ def parse_events(stdout):
     return thread, json.loads(answer), counts
 
 
+AUTH_MODES = {
+    "workspace-wif": {"OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE"},
+    "workspace-token": {"CODEX_ACCESS_TOKEN"},
+    "api-key": {"CODEX_API_KEY"},
+}
+AUTH_KEYS = set().union(*AUTH_MODES.values())
+
+
+def isolated_auth(mode, supplied, session_root):
+    """Allow only the exact approved auth mode; never read credential contents."""
+    if mode not in AUTH_MODES or set(supplied) != AUTH_MODES[mode] or not all(supplied.values()):
+        raise ValueError("provide only the complete environment for the selected auth mode")
+    if mode == "workspace-wif":
+        token = Path(supplied["OPENAI_IDENTITY_TOKEN_FILE"])
+        if not token.is_absolute() or not token.is_file():
+            raise ValueError("workspace identity token must be an absolute regular file")
+        resolved = token.resolve()
+        if resolved.is_relative_to(Path.cwd().resolve()) or resolved.is_relative_to(session_root):
+            raise ValueError("identity token must be outside checkout and Codex session")
+        if token.stat().st_mode & 0o077 or token.parent.stat().st_mode & 0o077:
+            raise ValueError("identity token and its dedicated parent must be private")
+    return dict(supplied)
+
+
 class CodexSession:
-    def __init__(self, root, *, model, credential_env=None, run=subprocess.run):
+    def __init__(self, root, *, model, auth_mode, credential_env=None, run=subprocess.run):
         self.root = Path(root).resolve()
         self.root.mkdir(exist_ok=True)
         self.home = self.root / "home"
@@ -62,10 +86,10 @@ class CodexSession:
         self.schema = self.root / "command.schema.json"
         self.schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
         self.model, self.thread, self.run = model, None, run
-        # Explicit dedicated token only, never a personal cached login or GitHub credential.
-        creds = credential_env if credential_env is not None else {k: os.environ[k] for k in ("CODEX_ACCESS_TOKEN", "CODEX_API_KEY") if os.environ.get(k)}
-        if len(creds) != 1 or not set(creds) <= {"CODEX_ACCESS_TOKEN", "CODEX_API_KEY"} or not all(creds.values()):
-            raise ValueError("provide exactly one approved scoped Codex credential")
+        # No cached personal login, broad environment forwarding, or auth fallback.
+        supplied = credential_env if credential_env is not None else {k: os.environ[k] for k in AUTH_KEYS if k in os.environ}
+        creds = isolated_auth(auth_mode, supplied, self.root)
+        self.auth_mode = auth_mode
         self.env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "CODEX_HOME": str(self.home), "LANG": "C.UTF-8", **creds}
         self.total_tokens = 0
 
@@ -88,10 +112,11 @@ class CodexSession:
             raise RuntimeError("missing Codex session identity")
         validate_decision(decision, observation["sequence"])
         self.total_tokens += usage["input_tokens"] + usage["output_tokens"]
-        return decision, {"thread_id": self.thread, "model": self.model, "usage": usage, "cumulative_tokens": self.total_tokens}
+        return decision, {"thread_id": self.thread, "model": self.model, "auth_mode": self.auth_mode, "usage": usage, "cumulative_tokens": self.total_tokens}
 
 
 def operate(exchange, session, *, max_decisions=30, max_tokens=100000, max_wall=600, done=None):
+    # Token threshold is based on completed turns, not a provider billing cap.
     root = Path(exchange)
     deadline = time.monotonic() + max_wall
     def remaining():
@@ -138,10 +163,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--exchange", type=Path, required=True)
     p.add_argument("--model", required=True, help="Explicit approved Codex model; no implicit upgrade")
+    p.add_argument("--auth-mode", required=True, choices=sorted(AUTH_MODES),
+                   help="Explicit approved auth path; no fallback or implicit billing change")
     args = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="scout-codex-") as d:
         try:
-            operate(args.exchange, CodexSession(d, model=args.model))
+            operate(args.exchange, CodexSession(d, model=args.model, auth_mode=args.auth_mode))
         except Exception:
             (args.exchange / "abort").touch()
             raise SystemExit("Scout live trial stopped: operator unavailable, invalid output or budget reached")
